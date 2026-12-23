@@ -9,6 +9,9 @@
   ],
   "commitMessagePrefix": "chore(deps):",
   "prConcurrentLimit": 4,
+  "gradle-wrapper": {
+    "enabled": false
+  },
   "packageRules": [
     {
       "groupName": "GitHub Actions",
@@ -17,10 +20,20 @@
       ]
     },
     {
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "com.aelion.aero:aero-api"
+      ],
+      "registryUrls": [
+        "https://maven.pkg.github.com/Aelion-Solutions/aelion-aero"
+      ]
+    },
+    {
       "groupName": "Gradle minor and patch updates",
       "matchManagers": [
-        "gradle",
-        "gradle-wrapper"
+        "gradle"
       ],
       "matchUpdateTypes": [
         "minor",
