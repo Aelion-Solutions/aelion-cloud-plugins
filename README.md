@@ -6,7 +6,7 @@
 
 First-party Paper/Spigot plugins that complement [Aelion Cloud](https://github.com/Aelion-Solutions/aelion-cloud) and expand the servers with more Cloud features.
 
-In normal cases you dont have to download these manually. This repo is for transparency.
+In normal cases you don't have to download these manually. This repo is for transparency.
 
 ## Modules
 
@@ -19,13 +19,18 @@ In normal cases you dont have to download these manually. This repo is for trans
 | `signs-paper-1_17` | `aelion-signs-paper-1_17-<ver>.jar` | MC 1.17–1.20.6 |
 | `signs-paper-1_21` | `aelion-signs-paper-1_21-<ver>.jar` | MC 1.21.x |
 | `signs-paper-26` | `aelion-signs-paper-26-<ver>.jar` | Paper 26.x |
-| `npcs-paper` | `aelion-npcs-<ver>.jar` | Paper 1.21.x (wip) |
+| `npcs-paper` | `aelion-npcs-<ver>.jar` | Paper 1.21.x (legacy / experimental) |
 
 ## Build
-Building is not documented, so this repo is for viewing the code to make sure its safe for you.
-Releases build artifacts and packages automatically, if you want to build it yourself for whatever reason you should understand how.
+Releases build artifacts automatically. If you want to build locally, note that `com.aelion.aero:aero-api` is resolved from `mavenLocal()` first, then GitHub Packages (`maven.pkg.github.com/Aelion-Solutions/aelion-aero`, which requires a GitHub token with `read:packages` in `.env` — see `.env.example`).
+
+To build locally without a GitHub Packages token, publish `aero-api` to your local Maven repository from [`aelion-aero`](https://github.com/Aelion-Solutions/aelion-aero) first:
+
+```bash
+./gradlew :aero-api:publishToMavenLocal
+```
 
 ## Cloud Installation - How it works
 
-Aelion Cloud AEpi / Panel connects to this repo via HTTP/S and fetches the latest released compat yaml file to detewrmine what to download.
+Aelion Cloud Panel connects to this repo via HTTP/S and fetches the latest released compat yaml file to determine what to download.
 Based on server requirements it caches and installs the plugin(s) automatically.
