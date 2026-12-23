@@ -14,7 +14,7 @@ dependencies {
 
     testImplementation("org.spigotmc:spigot-api:1.8.8-R0.1-SNAPSHOT")
     testImplementation("com.aelion.aero:aero-api:${property("aeroApiVersion")}")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
 }
 
 tasks.withType<JavaCompile>().configureEach {
