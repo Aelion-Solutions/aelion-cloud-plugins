@@ -3,7 +3,7 @@ java {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:1.17.1-R0.1-SNAPSHOT")
+    compileOnly("io.papermc.paper:paper-api:26.3.build.278-stable")
     implementation(project(":signs-bukkit-shared"))
     compileOnly("com.aelion.aero:aero-api:${property("aeroApiVersion")}")
 }
