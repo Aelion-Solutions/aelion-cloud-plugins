@@ -61,7 +61,7 @@ jobs:
 
       - name: Build Java modules for CodeQL
         if: matrix.language == 'java-kotlin'
-        run: bash ./gradlew compileJava --no-daemon
+        run: bash ./gradlew clean compileJava --no-daemon --no-build-cache --rerun-tasks
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.AERO_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
