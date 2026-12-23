@@ -34,3 +34,9 @@ To build locally without a GitHub Packages token, publish `aero-api` to your loc
 
 Aelion Cloud Panel connects to this repo via HTTP/S and fetches the latest released compat yaml file to determine what to download.
 Based on server requirements it caches and installs the plugin(s) automatically.
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [`LICENSE`](LICENSE).
+
+Commercial licenses are available separately from Aelion Solutions for closed-source modifications or commercial hosting integrations.
