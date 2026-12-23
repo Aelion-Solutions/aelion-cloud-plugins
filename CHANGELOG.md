@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.2](https://github.com/Aelion-Solutions/aelion-cloud-plugins/compare/v0.3.1...v0.3.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ci:** disable Gradle build cache during CodeQL Java extraction ([fb14057](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/fb140576d1402d7d46b267b4b23d224b0b1fc720))
+* **ci:** grant actions:write permission for CLA Assistant workflow rerun ([5d2e465](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/5d2e465b626beec9b6762618b4fc26cf70943ca1))
+* **ci:** grant actions:write permission for CLA Assistant workflow rerun ([217578e](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/217578e5cb992ca6711dc52f186cb8d13b2d38f8))
+* **ci:** use GITHUB_TOKEN for local CLA status and aelion-bot for remote ledger ([6bf676c](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/6bf676cd111e7059c78432731a716c39bc950759))
+* **ci:** use GITHUB_TOKEN for local CLA status and aelion-bot for remote ledger ([b7c38e2](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/b7c38e24b527a29e7116fc798d51140562171762))
+* **signs:** apply Paper 1.20+ sign tile updates ([0bfbec2](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/0bfbec22a4c57a22ab2a1d638e23f17734e355b5))
+* **signs:** apply Paper 1.20+ sign tile updates ([1376549](https://github.com/Aelion-Solutions/aelion-cloud-plugins/commit/13765499039fc0526333434b82fec5f3a21925f3))
+
 ## [0.3.1](https://github.com/Aelion-Solutions/aelion-cloud-plugins/compare/v0.3.0...v0.3.1) (2026-07-28)
 
 
