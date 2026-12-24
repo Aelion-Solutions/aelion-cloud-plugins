@@ -20,14 +20,14 @@
       ]
     },
     {
-      "matchManagers": [
-        "gradle"
+      "matchDatasources": [
+        "maven"
       ],
       "matchPackageNames": [
         "com.aelion.aero:aero-api"
       ],
       "registryUrls": [
-        "https://maven.pkg.github.com/Aelion-Solutions/aelion-aero"
+        "https://maven.aelion.solutions/releases"
       ]
     },
     {
