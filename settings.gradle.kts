@@ -45,11 +45,18 @@ dependencyResolutionManagement {
         maven("https://repo.papermc.io/repository/maven-public/")
         maven("https://hub.spigotmc.org/nexus/content/repositories/snapshots/")
         maven {
-            name = "GitHubPackagesAero"
-            url = uri("https://maven.pkg.github.com/Aelion-Solutions/aelion-aero")
-            credentials {
-                username = envOrDot("GITHUB_ACTOR", "token")
-                password = envOrDot("GITHUB_TOKEN")
+            name = "AelionMaven"
+            url = uri("https://maven.aelion.solutions/releases")
+        }
+        val gprToken = envOrDot("GITHUB_TOKEN")
+        if (gprToken.isNotEmpty()) {
+            maven {
+                name = "GitHubPackagesAero"
+                url = uri("https://maven.pkg.github.com/Aelion-Solutions/aelion-aero")
+                credentials {
+                    username = envOrDot("GITHUB_ACTOR", "token")
+                    password = gprToken
+                }
             }
         }
     }
