@@ -83,6 +83,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/release
           cp compat/signs-compat.yml dist/release/
+          cp compat/npcs-compat.yml dist/release/
           cp "npcs-paper/build/libs/aelion-npcs-${VERSION}.jar" dist/release/
           for mod in \
             signs-bukkit-1_8 \
@@ -93,7 +94,7 @@ jobs:
           do
             cp "${mod}/build/libs/aelion-${mod}-${VERSION}.jar" dist/release/
           done
-          (cd dist/release && sha256sum aelion-* signs-compat.yml | sort -k2 > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd dist/release && sha256sum aelion-* signs-compat.yml npcs-compat.yml | sort -k2 > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
