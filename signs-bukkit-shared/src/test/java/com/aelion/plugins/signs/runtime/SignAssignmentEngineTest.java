@@ -126,6 +126,21 @@ class SignAssignmentEngineTest {
         assertEquals("searching", second.wallState());
     }
 
+    @Test
+    void assignsTopRowBeforeBottomRowNumerically() {
+        FleetServerSnapshot member = server("s1", "arena-1", "running", 0, 20, true, null);
+        FleetGroupSnapshot group = group("bedwars", "empty", member);
+        ManagedSign bottom = new ManagedSign("world", 2, 63, 0, "bedwars", null);
+        ManagedSign top = new ManagedSign("world", 10, 65, 0, "bedwars", null);
+
+        engine(emptyConfig(true)).reassign(Arrays.asList(bottom, top), fleet(group));
+
+        assertEquals("s1", top.assignedServerId());
+        assertEquals("empty", top.wallState());
+        assertNull(bottom.assignedServerId());
+        assertEquals("searching", bottom.wallState());
+    }
+
     private static SignAssignmentEngine engine(SignsConfig config) {
         return new SignAssignmentEngine(config);
     }

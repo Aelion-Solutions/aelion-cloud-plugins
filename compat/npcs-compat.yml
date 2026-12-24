@@ -1,0 +1,8 @@
+product: aelion-npcs
+schemaVersion: 1
+backends:
+  - artifact: aelion-npcs
+    software: [paper, purpur]
+    mcMin: "1.21.11"
+    mcMax: "26.99"
+proxies: []

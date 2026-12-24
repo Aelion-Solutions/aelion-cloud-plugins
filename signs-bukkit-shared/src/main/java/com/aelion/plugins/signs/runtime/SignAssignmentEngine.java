@@ -48,7 +48,20 @@ public final class SignAssignmentEngine {
         Collections.sort(ordered, new Comparator<ManagedSign>() {
             @Override
             public int compare(ManagedSign a, ManagedSign b) {
-                return a.key().compareTo(b.key());
+                int byWorld = a.world().compareTo(b.world());
+                if (byWorld != 0) {
+                    return byWorld;
+                }
+                // Fill top rows first (higher Y before lower Y), then left-to-right numerically.
+                int byY = Integer.compare(b.y(), a.y());
+                if (byY != 0) {
+                    return byY;
+                }
+                int byX = Integer.compare(a.x(), b.x());
+                if (byX != 0) {
+                    return byX;
+                }
+                return Integer.compare(a.z(), b.z());
             }
         });
 
