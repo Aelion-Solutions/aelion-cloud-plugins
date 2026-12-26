@@ -114,16 +114,6 @@ public final class SignAssignmentEngine {
         SignLayoutState state = deriveMemberState(member);
         if (state == SignLayoutState.FULL && config.switchToSearchingWhenFull()) {
             sign.clearAssignment();
-            sign.assign(
-                    null,
-                    null,
-                    member.name(),
-                    member.currentPlayers(),
-                    member.maxPlayers(),
-                    false,
-                    member.motd(),
-                    SignLayoutState.SEARCHING.configKey()
-            );
             return;
         }
         sign.assign(
@@ -163,16 +153,16 @@ public final class SignAssignmentEngine {
             return false;
         }
         SignLayoutState state = deriveMemberState(member);
-        // Display RUNNING (empty/online/full) and STARTING — not raw searching/offline
-        if (state == SignLayoutState.SEARCHING) {
+        // Display RUNNING (empty/online/full), STARTING, INGAME, DRAINING — not raw searching/offline.
+        if (state == SignLayoutState.SEARCHING || state == SignLayoutState.OFFLINE) {
             return false;
         }
-        if (sign.templateFilter() != null && member.name() != null
-                && !member.name().toLowerCase(Locale.ROOT)
-                .contains(sign.templateFilter().toLowerCase(Locale.ROOT))) {
+        // Exclude FULL directly when switch-to-searching-when-full is enabled so signs fall back
+        // cleanly to group idle state instead of briefly claiming and clearing full servers.
+        if (state == SignLayoutState.FULL && config.switchToSearchingWhenFull()) {
             return false;
         }
-        return config.memberFilterFor(sign.targetGroup()).allows(member);
+        return passesTemplateAndConfigFilter(member, sign);
     }
 
     private static int priority(FleetServerSnapshot member) {
@@ -188,9 +178,16 @@ public final class SignAssignmentEngine {
             case STARTING:
                 base = 10;
                 break;
+            case INGAME:
+                base = 5;
+                break;
+            case DRAINING:
+                base = 2;
+                break;
             case FULL:
                 base = 0;
                 break;
+            case OFFLINE:
             case SEARCHING:
             default:
                 return -1;
@@ -203,9 +200,18 @@ public final class SignAssignmentEngine {
     }
 
     static SignLayoutState deriveMemberState(FleetServerSnapshot member) {
-        String live = member.liveStatus() == null ? "" : member.liveStatus().toUpperCase(Locale.ROOT);
+        String live = member.liveStatus() == null ? "" : member.liveStatus().trim().toUpperCase(Locale.ROOT);
         if ("STARTING".equals(live) || "PROVISIONING".equals(live) || "RESTARTING".equals(live)) {
             return SignLayoutState.STARTING;
+        }
+        if ("DRAINING".equals(live) || "DRAIN".equals(live) || "MAINTENANCE".equals(live)) {
+            return SignLayoutState.DRAINING;
+        }
+        if ("INGAME".equals(live) || "IN_GAME".equals(live) || "IN-GAME".equals(live) || "PLAYING".equals(live)) {
+            return SignLayoutState.INGAME;
+        }
+        if ("OFFLINE".equals(live) || "STOPPED".equals(live) || "STOPPING".equals(live) || "DEAD".equals(live)) {
+            return SignLayoutState.OFFLINE;
         }
         if (!"RUNNING".equals(live)) {
             return SignLayoutState.SEARCHING;
@@ -227,17 +233,24 @@ public final class SignAssignmentEngine {
     ) {
         SignLayoutState fromUnclaimed = bestVisibleMemberState(group, sign, claimed);
         if (fromUnclaimed != null && fromUnclaimed != SignLayoutState.SEARCHING) {
-            return fromUnclaimed;
+            return sanitizeIdleState(fromUnclaimed);
         }
         // Other wall signs already claimed every suitable member — stay Searching
         if (hasClaimedDisplayable(group, sign, claimed)) {
             return SignLayoutState.SEARCHING;
         }
-        // Members exist but none pass filters → Searching (don't fall back to group empty/online)
+        // Members exist but none pass filters -> Searching (don't fall back to group empty/online)
         if (hasMembers(group) && allDisplayableRejectedByFilter(group, sign)) {
             return SignLayoutState.SEARCHING;
         }
-        return deriveGroupIdleState(group);
+        return sanitizeIdleState(deriveGroupIdleState(group));
+    }
+
+    private SignLayoutState sanitizeIdleState(SignLayoutState state) {
+        if (state == SignLayoutState.FULL && config.switchToSearchingWhenFull()) {
+            return SignLayoutState.SEARCHING;
+        }
+        return state;
     }
 
     private boolean hasClaimedDisplayable(
@@ -262,7 +275,11 @@ public final class SignAssignmentEngine {
     private boolean allDisplayableRejectedByFilter(FleetGroupSnapshot group, ManagedSign sign) {
         boolean sawDisplayable = false;
         for (FleetServerSnapshot member : group.members()) {
-            if (deriveMemberState(member) == SignLayoutState.SEARCHING) {
+            SignLayoutState state = deriveMemberState(member);
+            if (state == SignLayoutState.SEARCHING || state == SignLayoutState.OFFLINE) {
+                continue;
+            }
+            if (state == SignLayoutState.FULL && config.switchToSearchingWhenFull()) {
                 continue;
             }
             sawDisplayable = true;

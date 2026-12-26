@@ -1,8 +1,10 @@
 # Aelion Signs — host-local wall configuration
 # Live fleet data comes from SoftDepend AelionAero (AeroFleetService).
+# On Paper 1.21+/26.x, sign lines support Adventure MiniMessage (<gradient>, <#hex>, <bold>)
+# alongside legacy &/§ color codes seamlessly.
 
 enabled: true
-# How often to pull fleet data via Aero (milliseconds)
+# How often to read Aero's cached fleet snapshot and refresh sign assignments (milliseconds)
 fleet-poll-ms: 2000
 switch-to-searching-when-full: true
 
@@ -24,7 +26,7 @@ forcefield:
   check-interval-ticks: 5
   cooldown-ms: 250
   bypass-permission: aelion.signs.forcefield.bypass
-  apply-when: [searching, starting, empty, online, full]
+  apply-when: [searching, starting, empty, online, full, ingame, offline, draining]
   particles:
     enabled: false
     type: CRIT
@@ -35,7 +37,8 @@ forcefield:
     volume: 0.4
     pitch: 1.2
 
-# Default layouts (overridable per target-group under group-layouts)
+# Default layouts ("default" template; overridable per sign via layout: <name> or per group under group-layouts)
+# Supported states: searching, starting, empty, online, full, ingame, offline, draining
 layouts:
   searching:
     animations-per-second: 1
@@ -99,23 +102,221 @@ layouts:
           - "&f%online%/%max%"
           - "&cFull"
         block-material: EMERALD_BLOCK
+  ingame:
+    animations-per-second: 0
+    mode: loop
+    frames:
+      - lines:
+          - "&7[&bAelion&7]"
+          - "&6%name%"
+          - "&f%online%/%max%"
+          - "&6In-Game"
+        block-material: ORANGE_CONCRETE
+  offline:
+    animations-per-second: 0
+    mode: loop
+    frames:
+      - lines:
+          - "&7[&bAelion&7]"
+          - "&8%name%"
+          - "&cOffline"
+          - ""
+        block-material: REDSTONE_BLOCK
+  draining:
+    animations-per-second: 0
+    mode: loop
+    frames:
+      - lines:
+          - "&7[&bAelion&7]"
+          - "&e%name%"
+          - "&6Draining"
+          - "&7%online%/%max%"
+        block-material: BEDROCK
 
-# Optional per displayed group layout overrides (key = group name)
+# Named layout templates assignable per sign (/signs layout <name>, /signs wizard <group> <layout>)
+# or per group under group-layouts (e.g., group-layouts: { bedwars: game-state }).
+templates:
+  compact:
+    searching:
+      animations-per-second: 1
+      mode: loop
+      frames:
+        - lines: ["&b%group%", "&eSearching.", "", ""]
+          block-material: REDSTONE_BLOCK
+        - lines: ["&b%group%", "&eSearching..", "", ""]
+          block-material: REDSTONE_BLOCK
+        - lines: ["&b%group%", "&eSearching...", "", ""]
+          block-material: REDSTONE_BLOCK
+    starting:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&6%name%", "&eStarting...", "", ""]
+          block-material: BEDROCK
+    empty:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&a%name%", "&f%online%&7/&f%max%", "&aJoin", ""]
+          block-material: GOLD_BLOCK
+    online:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&a%name%", "&f%online%&7/&f%max%", "&aJoin", ""]
+          block-material: GOLD_BLOCK
+    full:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&c%name%", "&f%online%&7/&f%max%", "&cFull", ""]
+          block-material: EMERALD_BLOCK
+    ingame:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&6%name%", "&f%online%&7/&f%max%", "&6In-Game", ""]
+          block-material: ORANGE_CONCRETE
+    offline:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&8%group%", "&cOffline", "", ""]
+          block-material: REDSTONE_BLOCK
+    draining:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&e%name%", "&6Draining", "&7%online%/%max%", ""]
+          block-material: BEDROCK
+
+  game-state:
+    searching:
+      animations-per-second: 1
+      mode: loop
+      frames:
+        - lines: ["&8[&b%group%&8]", "&eFinding Match", "&7.", ""]
+          block-material: REDSTONE_BLOCK
+        - lines: ["&8[&b%group%&8]", "&eFinding Match", "&7..", ""]
+          block-material: REDSTONE_BLOCK
+        - lines: ["&8[&b%group%&8]", "&eFinding Match", "&7...", ""]
+          block-material: REDSTONE_BLOCK
+    starting:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&6&lSTARTING", "&f%name%", "&7%motd%", "&e%online%/%max%"]
+          block-material: BEDROCK
+    empty:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&a&lWAITING", "&f%name%", "&7%motd%", "&a%online%&7/&f%max%"]
+          block-material: GOLD_BLOCK
+    online:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&a&lJOIN", "&f%name%", "&7%motd%", "&a%online%&7/&f%max%"]
+          block-material: GOLD_BLOCK
+    full:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&c&lFULL", "&f%name%", "&7%motd%", "&c%online%&7/&f%max%"]
+          block-material: EMERALD_BLOCK
+    ingame:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&6&lIN-GAME", "&f%name%", "&7%motd%", "&6%online%&7/&f%max%"]
+          block-material: ORANGE_CONCRETE
+    offline:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&8&lOFFLINE", "&7%name%", "", "&cUnavailable"]
+          block-material: REDSTONE_BLOCK
+    draining:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&e&lDRAINING", "&f%name%", "&7Maintenance", "&e%online%/%max%"]
+          block-material: BEDROCK
+
+  lobby:
+    searching:
+      animations-per-second: 1
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&eConnecting.", "", ""]
+          block-material: REDSTONE_BLOCK
+        - lines: ["&b&lLOBBY", "&eConnecting..", "", ""]
+          block-material: REDSTONE_BLOCK
+        - lines: ["&b&lLOBBY", "&eConnecting...", "", ""]
+          block-material: REDSTONE_BLOCK
+    starting:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&6%name%", "&eStarting...", ""]
+          block-material: BEDROCK
+    empty:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&f%name%", "&a%online%&7/&f%max%", "&7Click to join"]
+          block-material: GOLD_BLOCK
+    online:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&f%name%", "&a%online%&7/&f%max%", "&7Click to join"]
+          block-material: GOLD_BLOCK
+    full:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&f%name%", "&c%online%&7/&f%max%", "&cFull"]
+          block-material: EMERALD_BLOCK
+    ingame:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&f%name%", "&6%online%&7/&f%max%", "&6Busy"]
+          block-material: ORANGE_CONCRETE
+    offline:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&8%name%", "&cOffline", ""]
+          block-material: REDSTONE_BLOCK
+    draining:
+      animations-per-second: 0
+      mode: loop
+      frames:
+        - lines: ["&b&lLOBBY", "&e%name%", "&6Draining", "&7%online%/%max%"]
+          block-material: BEDROCK
+
+# Optional per displayed group layout overrides (key = group name).
+# Set to a template name (e.g. bedwars: game-state) OR inline state overrides.
 group-layouts: {}
 # example:
-#   bedwars:
-#     empty:
+#   bedwars: game-state
+#   lobby:
+#     layout: lobby
+#     online:
 #       animations-per-second: 0
 #       mode: loop
 #       frames:
-#         - lines: ["&eBedWars", "&a%name%", "%online%/%max%", ""]
+#         - lines: ["<gradient:#00d4ff:#00ff88><bold>Lobby</bold></gradient>", "&a%name%", "&f%online%/%max%", "&7Click to join"]
 #           block-material: GOLD_BLOCK
 
 # Visibility filters — hide members that fail rules (sign stays Searching).
 # Global defaults; overridden per target-group under group-filters.
 # Predicates: name-contains, name-matches, live-status, players-min/max, joinable,
 #             motd-contains, motd-matches (MOTD ignored until Aero reports it).
-# Placeholders: %name% %group% %online% %max% %status% %motd%
+# Placeholders: %name% %group% %online% %max% %status% %motd% %layout%
 member-filter:
   require-all: []
   reject-any: []
