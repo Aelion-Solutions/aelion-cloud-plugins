@@ -53,6 +53,24 @@ class SignAssignmentEngineTest {
 
         assertNull(sign.assignedServerId());
         assertEquals("searching", sign.wallState());
+        assertEquals("bedwars", sign.assignedDisplayName(), "Searching sign should show group name, not stale full member");
+    }
+
+    @Test
+    void extendedStatesMapIngameDrainingAndOffline() {
+        FleetServerSnapshot ingame = server("s1", "bw-1", "ingame", 8, 16, false, "In-Game");
+        FleetServerSnapshot draining = server("s2", "bw-2", "draining", 3, 16, false, "Maintenance");
+        FleetServerSnapshot offline = server("s3", "bw-3", "offline", 0, 16, false, null);
+
+        assertEquals(SignLayoutState.INGAME, SignAssignmentEngine.deriveMemberState(ingame));
+        assertEquals(SignLayoutState.DRAINING, SignAssignmentEngine.deriveMemberState(draining));
+        assertEquals(SignLayoutState.OFFLINE, SignAssignmentEngine.deriveMemberState(offline));
+
+        FleetGroupSnapshot group = group("bedwars", "offline", offline);
+        ManagedSign sign = new ManagedSign("world", 0, 64, 0, "bedwars", null);
+        engine(emptyConfig(true)).reassign(Collections.singletonList(sign), fleet(group));
+        assertNull(sign.assignedServerId());
+        assertEquals("offline", sign.wallState());
     }
 
     @Test

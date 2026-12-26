@@ -2,6 +2,7 @@ package com.aelion.plugins.signs.config;
 
 import com.aelion.plugins.signs.util.Strings;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -9,11 +10,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 
 public final class SignsConfig {
+
+    public static final String DEFAULT_LAYOUT = "default";
 
     private final boolean enabled;
     private final long fleetPollMs;
@@ -24,6 +28,8 @@ public final class SignsConfig {
     private final Map<String, Map<SignLayoutState, SignLayoutsHolder>> groupLayouts;
     private final MemberFilterSpec defaultMemberFilter;
     private final Map<String, MemberFilterSpec> groupFilters;
+    private final Map<String, Map<SignLayoutState, SignLayoutsHolder>> namedLayouts;
+    private final Map<String, String> groupLayoutRefs;
 
     public SignsConfig(
             boolean enabled,
@@ -36,17 +42,55 @@ public final class SignsConfig {
             MemberFilterSpec defaultMemberFilter,
             Map<String, MemberFilterSpec> groupFilters
     ) {
+        this(
+                enabled,
+                fleetPollMs,
+                switchToSearchingWhenFull,
+                animation,
+                forcefield,
+                defaults,
+                groupLayouts,
+                defaultMemberFilter,
+                groupFilters,
+                Collections.<String, Map<SignLayoutState, SignLayoutsHolder>>emptyMap(),
+                Collections.<String, String>emptyMap()
+        );
+    }
+
+    public SignsConfig(
+            boolean enabled,
+            long fleetPollMs,
+            boolean switchToSearchingWhenFull,
+            AnimationConfig animation,
+            ForcefieldConfig forcefield,
+            Map<SignLayoutState, SignLayoutsHolder> defaults,
+            Map<String, Map<SignLayoutState, SignLayoutsHolder>> groupLayouts,
+            MemberFilterSpec defaultMemberFilter,
+            Map<String, MemberFilterSpec> groupFilters,
+            Map<String, Map<SignLayoutState, SignLayoutsHolder>> namedLayouts,
+            Map<String, String> groupLayoutRefs
+    ) {
         this.enabled = enabled;
         this.fleetPollMs = fleetPollMs;
         this.switchToSearchingWhenFull = switchToSearchingWhenFull;
         this.animation = animation;
         this.forcefield = forcefield;
-        this.defaults = defaults;
-        this.groupLayouts = groupLayouts;
+        this.defaults = defaults == null
+                ? new EnumMap<SignLayoutState, SignLayoutsHolder>(SignLayoutState.class)
+                : defaults;
+        this.groupLayouts = groupLayouts == null
+                ? new HashMap<String, Map<SignLayoutState, SignLayoutsHolder>>()
+                : groupLayouts;
         this.defaultMemberFilter = defaultMemberFilter == null ? MemberFilterSpec.empty() : defaultMemberFilter;
         this.groupFilters = groupFilters == null
                 ? new HashMap<String, MemberFilterSpec>()
                 : groupFilters;
+        this.namedLayouts = namedLayouts == null
+                ? new HashMap<String, Map<SignLayoutState, SignLayoutsHolder>>()
+                : namedLayouts;
+        this.groupLayoutRefs = groupLayoutRefs == null
+                ? new HashMap<String, String>()
+                : groupLayoutRefs;
     }
 
     public boolean enabled() {
@@ -82,15 +126,86 @@ public final class SignsConfig {
     }
 
     public SignLayoutsHolder layout(String groupName, SignLayoutState state) {
-        if (groupName != null) {
-            Map<SignLayoutState, SignLayoutsHolder> override =
-                    groupLayouts.get(groupName.toLowerCase(Locale.ROOT));
-            if (override != null && override.containsKey(state)) {
-                return override.get(state);
+        return layout(null, groupName, state);
+    }
+
+    /**
+     * Resolve the layout holder for a sign using precedence:
+     * <ol>
+     *   <li>Per-sign explicit named layout template ({@code layoutName})</li>
+     *   <li>Per-group inline state override ({@code group-layouts.<group>.<state>})</li>
+     *   <li>Per-group named layout reference ({@code group-layouts.<group>: <template>} or {@code layout: <template>})</li>
+     *   <li>Top-level {@code layouts} defaults</li>
+     * </ol>
+     */
+    public SignLayoutsHolder layout(String layoutName, String groupName, SignLayoutState state) {
+        SignLayoutState effectiveState = state == null ? SignLayoutState.SEARCHING : state;
+
+        if (!Strings.isBlank(layoutName)) {
+            String key = layoutName.trim().toLowerCase(Locale.ROOT);
+            Map<SignLayoutState, SignLayoutsHolder> template = namedLayouts.get(key);
+            if (template != null) {
+                SignLayoutsHolder resolved = lookupWithFallback(template, effectiveState);
+                if (resolved != null) {
+                    return resolved;
+                }
+            }
+            if (DEFAULT_LAYOUT.equals(key)) {
+                SignLayoutsHolder resolved = lookupWithFallback(defaults, effectiveState);
+                if (resolved != null) {
+                    return resolved;
+                }
             }
         }
-        SignLayoutsHolder holder = defaults.get(state);
+
+        if (!Strings.isBlank(groupName)) {
+            String groupKey = groupName.trim().toLowerCase(Locale.ROOT);
+            Map<SignLayoutState, SignLayoutsHolder> override = groupLayouts.get(groupKey);
+            if (override != null) {
+                SignLayoutsHolder direct = override.get(effectiveState);
+                if (direct != null) {
+                    return direct;
+                }
+            }
+            String templateRef = groupLayoutRefs.get(groupKey);
+            if (!Strings.isBlank(templateRef)) {
+                Map<SignLayoutState, SignLayoutsHolder> template =
+                        namedLayouts.get(templateRef.trim().toLowerCase(Locale.ROOT));
+                if (template != null) {
+                    SignLayoutsHolder resolved = lookupWithFallback(template, effectiveState);
+                    if (resolved != null) {
+                        return resolved;
+                    }
+                }
+            }
+            if (override != null) {
+                SignLayoutsHolder fallbackOverride = lookupWithFallback(override, effectiveState);
+                if (fallbackOverride != null) {
+                    return fallbackOverride;
+                }
+            }
+        }
+
+        SignLayoutsHolder holder = lookupWithFallback(defaults, effectiveState);
         return holder == null ? SignLayoutsHolder.empty() : holder;
+    }
+
+    /**
+     * Sorted names of all configured layout templates (always includes {@code default}).
+     */
+    public Set<String> templateNames() {
+        Set<String> names = new TreeSet<String>();
+        names.add(DEFAULT_LAYOUT);
+        names.addAll(namedLayouts.keySet());
+        return Collections.unmodifiableSet(names);
+    }
+
+    public boolean hasTemplate(String name) {
+        if (Strings.isBlank(name)) {
+            return false;
+        }
+        String key = name.trim().toLowerCase(Locale.ROOT);
+        return DEFAULT_LAYOUT.equals(key) || namedLayouts.containsKey(key);
     }
 
     /**
@@ -106,17 +221,79 @@ public final class SignsConfig {
         return defaultMemberFilter;
     }
 
+    private static SignLayoutsHolder lookupWithFallback(
+            Map<SignLayoutState, SignLayoutsHolder> map,
+            SignLayoutState state
+    ) {
+        if (map == null || map.isEmpty()) {
+            return null;
+        }
+        SignLayoutsHolder direct = map.get(state);
+        if (direct != null) {
+            return direct;
+        }
+        switch (state) {
+            case EMPTY:
+                return map.get(SignLayoutState.ONLINE);
+            case OFFLINE:
+                return map.get(SignLayoutState.SEARCHING);
+            case DRAINING: {
+                SignLayoutsHolder starting = map.get(SignLayoutState.STARTING);
+                return starting != null ? starting : map.get(SignLayoutState.SEARCHING);
+            }
+            case INGAME: {
+                SignLayoutsHolder full = map.get(SignLayoutState.FULL);
+                if (full != null) {
+                    return full;
+                }
+                SignLayoutsHolder online = map.get(SignLayoutState.ONLINE);
+                return online != null ? online : map.get(SignLayoutState.SEARCHING);
+            }
+            default:
+                return null;
+        }
+    }
+
     public static SignsConfig from(FileConfiguration yaml) {
         AnimationConfig animation = readAnimation(yaml);
         ForcefieldConfig forcefield = readForcefield(yaml);
 
         Map<SignLayoutState, SignLayoutsHolder> defaults = readLayouts(yaml.getConfigurationSection("layouts"));
+
+        Map<String, Map<SignLayoutState, SignLayoutsHolder>> namedLayouts =
+                new HashMap<String, Map<SignLayoutState, SignLayoutsHolder>>();
+        readNamedLayoutsInto(yaml.getConfigurationSection("named-layouts"), namedLayouts);
+        readNamedLayoutsInto(yaml.getConfigurationSection("templates"), namedLayouts);
+        if (!namedLayouts.containsKey(DEFAULT_LAYOUT) && !defaults.isEmpty()) {
+            namedLayouts.put(DEFAULT_LAYOUT, defaults);
+        }
+
         Map<String, Map<SignLayoutState, SignLayoutsHolder>> groupLayouts =
                 new HashMap<String, Map<SignLayoutState, SignLayoutsHolder>>();
+        Map<String, String> groupLayoutRefs = new HashMap<String, String>();
         ConfigurationSection groups = yaml.getConfigurationSection("group-layouts");
         if (groups != null) {
             for (String key : groups.getKeys(false)) {
-                groupLayouts.put(key.toLowerCase(Locale.ROOT), readLayouts(groups.getConfigurationSection(key)));
+                String lower = key.toLowerCase(Locale.ROOT);
+                if (groups.isString(key)) {
+                    String ref = groups.getString(key);
+                    if (!Strings.isBlank(ref)) {
+                        groupLayoutRefs.put(lower, ref.trim().toLowerCase(Locale.ROOT));
+                    }
+                    continue;
+                }
+                ConfigurationSection groupSec = groups.getConfigurationSection(key);
+                if (groupSec == null) {
+                    continue;
+                }
+                String ref = groupSec.getString("layout", groupSec.getString("template"));
+                if (!Strings.isBlank(ref)) {
+                    groupLayoutRefs.put(lower, ref.trim().toLowerCase(Locale.ROOT));
+                }
+                Map<SignLayoutState, SignLayoutsHolder> inline = readLayouts(groupSec);
+                if (!inline.isEmpty()) {
+                    groupLayouts.put(lower, inline);
+                }
             }
         }
 
@@ -141,8 +318,29 @@ public final class SignsConfig {
                 defaults,
                 groupLayouts,
                 defaultFilter,
-                groupFilters
+                groupFilters,
+                namedLayouts,
+                groupLayoutRefs
         );
+    }
+
+    private static void readNamedLayoutsInto(
+            ConfigurationSection section,
+            Map<String, Map<SignLayoutState, SignLayoutsHolder>> target
+    ) {
+        if (section == null) {
+            return;
+        }
+        for (String name : section.getKeys(false)) {
+            ConfigurationSection templateSec = section.getConfigurationSection(name);
+            if (templateSec == null) {
+                continue;
+            }
+            Map<SignLayoutState, SignLayoutsHolder> parsed = readLayouts(templateSec);
+            if (!parsed.isEmpty()) {
+                target.put(name.trim().toLowerCase(Locale.ROOT), parsed);
+            }
+        }
     }
 
     private static AnimationConfig readAnimation(FileConfiguration yaml) {
@@ -252,6 +450,9 @@ public final class SignsConfig {
         }
         for (SignLayoutState state : SignLayoutState.values()) {
             ConfigurationSection stateSec = section.getConfigurationSection(state.configKey());
+            if (stateSec == null && state == SignLayoutState.INGAME) {
+                stateSec = section.getConfigurationSection("in-game");
+            }
             if (stateSec == null) {
                 continue;
             }
@@ -297,7 +498,6 @@ public final class SignsConfig {
         if (matched != null) {
             return matched;
         }
-        // Common modern→legacy aliases for 1.8–1.12
         String upper = name.trim().toUpperCase(Locale.ROOT);
         if ("REDSTONE_BLOCK".equals(upper)) {
             return Material.matchMaterial("REDSTONE_BLOCK");

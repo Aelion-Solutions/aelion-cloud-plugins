@@ -9,22 +9,66 @@ import com.aelion.plugins.signs.config.SignLayoutsHolder;
 import com.aelion.plugins.signs.config.SignsConfig;
 import com.aelion.plugins.signs.model.ManagedSign;
 import com.aelion.plugins.signs.platform.SignsPlatform;
-import com.aelion.plugins.signs.util.ColorMessages;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.Set;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.Sign;
 import org.bukkit.entity.Player;
 
 public final class SignRenderer {
 
+    /**
+     * Immutable cached visual output for one managed sign, used to skip redundant
+     * {@code Block#getState()}, {@code Sign#update(true)}, and {@code setBehindBlock()} calls.
+     */
+    static final class RenderSnapshot {
+        final String[] lines;
+        final Material behindMaterial;
+
+        RenderSnapshot(String[] lines, Material behindMaterial) {
+            this.lines = lines;
+            this.behindMaterial = behindMaterial;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof RenderSnapshot)) {
+                return false;
+            }
+            RenderSnapshot other = (RenderSnapshot) obj;
+            return behindMaterial == other.behindMaterial && Arrays.equals(lines, other.lines);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Arrays.hashCode(lines);
+            result = 31 * result + (behindMaterial == null ? 0 : behindMaterial.hashCode());
+            return result;
+        }
+    }
+
+    /**
+     * Abstraction over writing a sign block so diff-caching can be unit tested without Bukkit world mocks.
+     */
+    interface RenderTarget {
+        boolean write(String[] lines, Material behindMaterial, boolean behindChanged);
+    }
+
     private final SignsConfig config;
     private final SignsPlatform platform;
     private long globalAnimationTick;
     private final Map<String, Long> perSignTicks = new HashMap<String, Long>();
+    private final Map<String, RenderSnapshot> renderCache = new HashMap<String, RenderSnapshot>();
 
     public SignRenderer(SignsConfig config, SignsPlatform platform) {
         this.config = config;
@@ -33,6 +77,50 @@ public final class SignRenderer {
 
     public void tickAnimation() {
         globalAnimationTick++;
+    }
+
+    public void invalidate(String signKey) {
+        if (signKey != null) {
+            renderCache.remove(signKey);
+        }
+    }
+
+    public void invalidateAll() {
+        renderCache.clear();
+    }
+
+    public void invalidateChunk(String worldName, int chunkX, int chunkZ, Iterable<ManagedSign> signs) {
+        if (worldName == null || signs == null) {
+            return;
+        }
+        for (ManagedSign sign : signs) {
+            if (worldName.equals(sign.world())
+                    && (sign.x() >> 4) == chunkX
+                    && (sign.z() >> 4) == chunkZ) {
+                renderCache.remove(sign.key());
+            }
+        }
+    }
+
+    /**
+     * Prune per-sign animation counters and diff-cache entries for signs that were removed.
+     */
+    public void pruneToKeys(Set<String> activeKeys) {
+        if (activeKeys == null || activeKeys.isEmpty()) {
+            perSignTicks.clear();
+            renderCache.clear();
+            return;
+        }
+        pruneMap(perSignTicks, activeKeys);
+        pruneMap(renderCache, activeKeys);
+    }
+
+    int cachedRenderCount() {
+        return renderCache.size();
+    }
+
+    int perSignTickCount() {
+        return perSignTicks.size();
     }
 
     /**
@@ -73,17 +161,38 @@ public final class SignRenderer {
             return true;
         }
 
-        Block block = location.getBlock();
-        if (!(block.getState() instanceof Sign)) {
-            return true;
-        }
+        final Block block = location.getBlock();
+        return renderToTarget(managed, advanceAnimationTick, new RenderTarget() {
+            @Override
+            public boolean write(String[] lines, Material behindMaterial, boolean behindChanged) {
+                BlockState state = block.getState();
+                if (!(state instanceof Sign)) {
+                    return true;
+                }
+                boolean wrote = platform.writeSign((Sign) state, lines);
+                if (behindChanged
+                        && behindMaterial != null
+                        && behindMaterial != Material.AIR
+                        && behindMaterial.isBlock()) {
+                    platform.setBehindBlock(block, behindMaterial);
+                }
+                return wrote;
+            }
+        });
+    }
 
+    /**
+     * Computes the resolved lines &amp; behind-block material purely in memory and skips invoking
+     * {@code target.write(...)} whenever the visual output is identical to the last painted snapshot.
+     */
+    boolean renderToTarget(ManagedSign managed, boolean advanceAnimationTick, RenderTarget target) {
         SignLayoutState state = SignLayoutState.fromConfigKey(managed.wallState());
-        SignLayoutsHolder holder = config.layout(managed.targetGroup(), state);
+        SignLayoutsHolder holder = config.layout(managed.layoutName(), managed.targetGroup(), state);
         if (advanceAnimationTick && !paintsOnAnimationTick(holder)) {
             return true;
         }
 
+        AnimationConfig anim = config.animation();
         long animTick;
         if (anim.syncMode() == AnimationSyncMode.PER_SIGN) {
             Long current = perSignTicks.get(managed.key());
@@ -117,18 +226,35 @@ public final class SignRenderer {
         values.put("max", String.valueOf(managed.assignedMax()));
         values.put("status", state.configKey());
         values.put("motd", managed.assignedMotd() == null ? "" : managed.assignedMotd());
+        values.put("layout", managed.layoutName() == null ? SignsConfig.DEFAULT_LAYOUT : managed.layoutName());
 
         String[] lines = new String[4];
         for (int i = 0; i < 4; i++) {
-            lines[i] = ColorMessages.color(Placeholders.apply(frame.lines().get(i), values));
+            lines[i] = Placeholders.apply(frame.lines().get(i), values);
         }
-        boolean wrote = platform.writeSignLines(block, lines);
-
         Material behind = frame.blockMaterial();
-        if (behind != null && behind != Material.AIR && behind.isBlock()) {
-            platform.setBehindBlock(block, behind);
+        RenderSnapshot next = new RenderSnapshot(lines, behind);
+
+        RenderSnapshot previous = renderCache.get(managed.key());
+        if (next.equals(previous)) {
+            return true;
+        }
+
+        boolean behindChanged = previous == null || previous.behindMaterial != behind;
+        boolean wrote = target.write(lines, behind, behindChanged);
+        if (wrote) {
+            renderCache.put(managed.key(), next);
         }
         return wrote;
+    }
+
+    private static void pruneMap(Map<String, ?> map, Set<String> activeKeys) {
+        Iterator<String> it = map.keySet().iterator();
+        while (it.hasNext()) {
+            if (!activeKeys.contains(it.next())) {
+                it.remove();
+            }
+        }
     }
 
     private static boolean isChunkLoaded(World world, int blockX, int blockZ) {

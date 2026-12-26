@@ -1,6 +1,8 @@
 package com.aelion.plugins.signs.runtime;
 
 import com.aelion.aero.api.AeroFleetService;
+import com.aelion.aero.api.FleetGroupSnapshot;
+import com.aelion.aero.api.FleetServerSnapshot;
 import com.aelion.plugins.signs.config.ForcefieldConfig;
 import com.aelion.plugins.signs.config.ForcefieldShape;
 import com.aelion.plugins.signs.config.MemberFilterSpec;
@@ -10,40 +12,66 @@ import com.aelion.plugins.signs.model.ManagedSign;
 import com.aelion.plugins.signs.platform.SignsPlatform;
 import com.aelion.plugins.signs.store.SignStore;
 import com.aelion.plugins.signs.util.Strings;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
-import org.bukkit.Bukkit;
+import java.util.logging.Logger;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
 public final class SignWallService {
 
-    private final JavaPlugin plugin;
+    static final long CLICK_COOLDOWN_MS = 750L;
+    private static final long RENDER_ERROR_LOG_INTERVAL_MS = 60_000L;
+    private static final int COOLDOWN_SWEEP_THRESHOLD = 64;
+
+    private final Logger logger;
     private final SignStore store;
     private final SignsPlatform platform;
+    private final SignsTaskScheduler scheduler;
+
     private SignsConfig config;
     private AeroFleetService fleet;
     private SignAssignmentEngine assignment;
     private SignRenderer renderer;
-    private BukkitTask animationTask;
-    private BukkitTask fleetTask;
-    private BukkitTask forcefieldTask;
+    private SignsTaskScheduler.TaskHandle animationTask;
+    private SignsTaskScheduler.TaskHandle fleetTask;
+    private SignsTaskScheduler.TaskHandle forcefieldTask;
+
     private final Map<UUID, Long> forcefieldCooldown = new HashMap<UUID, Long>();
-    private boolean loggedRenderFailure;
+    private final Map<UUID, Long> clickCooldown = new HashMap<UUID, Long>();
+    private final Map<String, Long> lastRenderErrorAt = new HashMap<String, Long>();
 
     public SignWallService(JavaPlugin plugin, SignStore store, SignsPlatform platform) {
-        this.plugin = plugin;
+        this(
+                plugin.getLogger(),
+                store,
+                platform,
+                new SignsTaskScheduler.BukkitSchedulerAdapter(plugin)
+        );
+    }
+
+    public SignWallService(
+            Logger logger,
+            SignStore store,
+            SignsPlatform platform,
+            SignsTaskScheduler scheduler
+    ) {
+        this.logger = logger == null ? Logger.getLogger(SignWallService.class.getName()) : logger;
         this.store = store;
         this.platform = platform;
+        this.scheduler = scheduler;
     }
 
     public void start(SignsConfig config, AeroFleetService fleet) {
@@ -53,12 +81,34 @@ public final class SignWallService {
         this.assignment = new SignAssignmentEngine(config);
         this.renderer = new SignRenderer(config, platform);
         forcefieldCooldown.clear();
-        loggedRenderFailure = false;
+        clickCooldown.clear();
+        lastRenderErrorAt.clear();
+
+        syncTaskLifecycle();
+    }
+
+    /**
+     * Zero-sign inert mode: periodic tasks ONLY run while enabled AND at least one sign exists.
+     * When signs drop to 0, all periodic tasks are cancelled automatically; when the first sign
+     * is bound, tasks start cleanly without requiring a restart or reload.
+     */
+    public void syncTaskLifecycle() {
+        if (config == null || !config.enabled() || store.isEmpty() || !scheduler.isEnabled()) {
+            stopTasks();
+            return;
+        }
+        if (isTasksRunning()) {
+            return;
+        }
 
         long animTicks = Math.max(1L, config.animation().tickMs() / 50L);
-        animationTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+        animationTask = scheduler.runTimer(new Runnable() {
             @Override
             public void run() {
+                if (store.isEmpty()) {
+                    stopTasks();
+                    return;
+                }
                 renderer.tickAnimation();
                 for (ManagedSign sign : store.all()) {
                     paintSign(sign, true);
@@ -66,35 +116,37 @@ public final class SignWallService {
             }
         }, animTicks, animTicks);
 
+        // Read Aero's volatile FleetSnapshotCache directly on the main thread — never call
+        // fleet.refresh() here, because Aero already refreshes its snapshot cache in the background.
         long fleetTicks = Math.max(1L, config.fleetPollMs() / 50L);
-        fleetTask = Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, new Runnable() {
+        fleetTask = scheduler.runTimer(new Runnable() {
             @Override
             public void run() {
-                try {
-                    if (fleet != null && fleet.isConfigured()) {
-                        fleet.refresh();
-                    }
-                    Bukkit.getScheduler().runTask(plugin, new Runnable() {
-                        @Override
-                        public void run() {
-                            reassignAndRender();
-                        }
-                    });
-                } catch (RuntimeException ex) {
-                    plugin.getLogger().warning("Fleet refresh failed: " + ex.getMessage());
+                if (store.isEmpty()) {
+                    stopTasks();
+                    return;
                 }
+                reassignAndRender();
             }
         }, fleetTicks, fleetTicks);
 
         if (config.forcefield().enabled()) {
             long interval = Math.max(1L, config.forcefield().checkIntervalTicks());
-            forcefieldTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            forcefieldTask = scheduler.runTimer(new Runnable() {
                 @Override
                 public void run() {
+                    if (store.isEmpty()) {
+                        stopTasks();
+                        return;
+                    }
                     applyForcefield();
                 }
             }, interval, interval);
         }
+    }
+
+    public boolean isTasksRunning() {
+        return animationTask != null || fleetTask != null || forcefieldTask != null;
     }
 
     public void stopTasks() {
@@ -112,8 +164,73 @@ public final class SignWallService {
         }
     }
 
+    /**
+     * Call whenever signs are added, removed, or have their layout modified.
+     */
+    public void onSignsChanged() {
+        pruneSignState();
+        syncTaskLifecycle();
+        if (!store.isEmpty()) {
+            reassignAndRender();
+        }
+    }
+
+    public void invalidateSign(String signKey) {
+        if (renderer != null) {
+            renderer.invalidate(signKey);
+        }
+    }
+
+    public void onChunkLoad(String worldName, int chunkX, int chunkZ) {
+        if (renderer == null || store.isEmpty()) {
+            return;
+        }
+        renderer.invalidateChunk(worldName, chunkX, chunkZ, store.all());
+        for (ManagedSign sign : store.all()) {
+            if (worldName.equals(sign.world())
+                    && (sign.x() >> 4) == chunkX
+                    && (sign.z() >> 4) == chunkZ) {
+                paintSign(sign, false);
+            }
+        }
+    }
+
+    public void onPlayerQuit(UUID playerId) {
+        if (playerId == null) {
+            return;
+        }
+        forcefieldCooldown.remove(playerId);
+        clickCooldown.remove(playerId);
+    }
+
+    public boolean scheduleSyncIfEnabled(Runnable task) {
+        return scheduler.runSync(task);
+    }
+
+    public SignsConfig config() {
+        return config;
+    }
+
+    public Set<String> availableLayoutNames() {
+        return config == null
+                ? Collections.singleton(SignsConfig.DEFAULT_LAYOUT)
+                : config.templateNames();
+    }
+
+    public List<String> availableGroupNames() {
+        Set<String> names = new TreeSet<String>();
+        if (fleet != null) {
+            for (FleetGroupSnapshot group : fleet.listGroups()) {
+                if (!Strings.isBlank(group.name())) {
+                    names.add(group.name());
+                }
+            }
+        }
+        return new ArrayList<String>(names);
+    }
+
     public void reassignAndRender() {
-        if (fleet == null || assignment == null || renderer == null) {
+        if (fleet == null || assignment == null || renderer == null || store.isEmpty()) {
             return;
         }
         assignment.reassign(store.all(), fleet);
@@ -126,19 +243,37 @@ public final class SignWallService {
         try {
             boolean ok = animationFrame ? renderer.renderAnimationFrame(sign) : renderer.render(sign);
             if (!ok) {
-                logRenderFailure("Sign tile update failed at " + sign.key());
+                logRenderFailure(sign.key(), "Sign tile update failed at " + sign.key());
             }
         } catch (RuntimeException ex) {
-            logRenderFailure("Sign render failed at " + sign.key() + ": " + ex.getMessage());
+            logRenderFailure(sign.key(), "Sign render failed at " + sign.key() + ": " + ex.getMessage());
         }
     }
 
-    private void logRenderFailure(String message) {
-        if (loggedRenderFailure) {
+    private void logRenderFailure(String signKey, String message) {
+        long now = System.currentTimeMillis();
+        Long last = lastRenderErrorAt.get(signKey);
+        if (last != null && now - last < RENDER_ERROR_LOG_INTERVAL_MS) {
             return;
         }
-        loggedRenderFailure = true;
-        plugin.getLogger().warning(message);
+        lastRenderErrorAt.put(signKey, Long.valueOf(now));
+        logger.warning(message);
+    }
+
+    private void pruneSignState() {
+        Set<String> activeKeys = new HashSet<String>();
+        for (ManagedSign sign : store.all()) {
+            activeKeys.add(sign.key());
+        }
+        if (renderer != null) {
+            renderer.pruneToKeys(activeKeys);
+        }
+        Iterator<String> it = lastRenderErrorAt.keySet().iterator();
+        while (it.hasNext()) {
+            if (!activeKeys.contains(it.next())) {
+                it.remove();
+            }
+        }
     }
 
     public boolean tryConnect(Player player, ManagedSign sign) {
@@ -146,6 +281,61 @@ public final class SignWallService {
             return false;
         }
         return fleet.connectPlayer(player.getUniqueId(), sign.assignedProxyName());
+    }
+
+    /**
+     * Checks and updates per-player sign click cooldown (evicted on quit and on expiry sweep).
+     *
+     * @return {@code true} if the click is rate-limited and should be ignored
+     */
+    public boolean isClickOnCooldown(UUID playerId, long nowMs) {
+        if (playerId == null) {
+            return false;
+        }
+        if (clickCooldown.size() > COOLDOWN_SWEEP_THRESHOLD) {
+            sweepExpired(clickCooldown, nowMs, CLICK_COOLDOWN_MS);
+        }
+        Long last = clickCooldown.get(playerId);
+        if (last != null && nowMs - last < CLICK_COOLDOWN_MS) {
+            return true;
+        }
+        clickCooldown.put(playerId, Long.valueOf(nowMs));
+        return false;
+    }
+
+    int forcefieldCooldownSize() {
+        return forcefieldCooldown.size();
+    }
+
+    int clickCooldownSize() {
+        return clickCooldown.size();
+    }
+
+    /**
+     * Records a forcefield push timestamp and evicts expired entries when the map grows.
+     * Package-private for unit tests.
+     */
+    boolean checkAndRecordForcefieldCooldown(UUID playerId, long nowMs, long cooldownMs) {
+        if (forcefieldCooldown.size() > COOLDOWN_SWEEP_THRESHOLD) {
+            sweepExpired(forcefieldCooldown, nowMs, cooldownMs);
+        }
+        Long last = forcefieldCooldown.get(playerId);
+        if (last != null && nowMs - last < cooldownMs) {
+            return false;
+        }
+        forcefieldCooldown.put(playerId, Long.valueOf(nowMs));
+        return true;
+    }
+
+    private static void sweepExpired(Map<UUID, Long> map, long nowMs, long ttlMs) {
+        long effectiveTtl = Math.max(1000L, ttlMs);
+        Iterator<Map.Entry<UUID, Long>> it = map.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, Long> entry = it.next();
+            if (nowMs - entry.getValue().longValue() >= effectiveTtl) {
+                it.remove();
+            }
+        }
     }
 
     /**
@@ -162,7 +352,7 @@ public final class SignWallService {
         }
         String want = groupFilter == null ? null : groupFilter.toLowerCase(Locale.ROOT);
         int groups = 0;
-        for (com.aelion.aero.api.FleetGroupSnapshot group : fleet.listGroups()) {
+        for (FleetGroupSnapshot group : fleet.listGroups()) {
             groups++;
             if (want != null && (group.name() == null || !group.name().toLowerCase(Locale.ROOT).equals(want))) {
                 continue;
@@ -174,7 +364,7 @@ public final class SignWallService {
             MemberFilterSpec filter = config == null
                     ? MemberFilterSpec.empty()
                     : config.memberFilterFor(group.name());
-            for (com.aelion.aero.api.FleetServerSnapshot m : group.members()) {
+            for (FleetServerSnapshot m : group.members()) {
                 String explain = filter.explain(m);
                 lines.add("  &7- &f" + m.name()
                         + " &7id=&f" + m.id()
@@ -188,15 +378,17 @@ public final class SignWallService {
         if (want != null && lines.size() <= (fleet.isConfigured() ? 0 : 1)) {
             lines.add("&cNo group named &e" + groupFilter);
         } else if (groups == 0) {
-            lines.add("&eNo groups from Aero (refresh/cache empty?)");
+            lines.add("&eNo groups from Aero (cache empty?)");
         }
-        lines.add("&7Managed signs: &f" + store.size());
+        lines.add("&7Managed signs: &f" + store.size()
+                + " &7(tasks=" + (isTasksRunning() ? "active" : "inert") + ")");
         for (ManagedSign sign : store.all()) {
             if (want != null && !sign.targetGroup().toLowerCase(Locale.ROOT).equals(want)) {
                 continue;
             }
             lines.add("  &7sign &f" + sign.key()
                     + " &7group=&f" + sign.targetGroup()
+                    + " &7layout=&f" + (sign.layoutName() == null ? SignsConfig.DEFAULT_LAYOUT : sign.layoutName())
                     + " &7state=&f" + sign.wallState()
                     + " &7assigned=&f" + (sign.assignedServerId() == null ? "-" : sign.assignedDisplayName())
                     + " &7joinable=&f" + sign.assignedJoinable());
@@ -213,6 +405,9 @@ public final class SignWallService {
         double height = Math.max(0.1, ff.height());
         String bypass = ff.bypassPermission();
         long now = System.currentTimeMillis();
+        if (!forcefieldCooldown.isEmpty()) {
+            sweepExpired(forcefieldCooldown, now, ff.cooldownMs());
+        }
 
         for (ManagedSign sign : store.all()) {
             SignLayoutState state = SignLayoutState.fromConfigKey(sign.wallState());
@@ -231,11 +426,9 @@ public final class SignWallService {
                 if (!inside(player.getLocation(), center, ff.shape(), radius, height)) {
                     continue;
                 }
-                Long last = forcefieldCooldown.get(player.getUniqueId());
-                if (last != null && now - last < ff.cooldownMs()) {
+                if (!checkAndRecordForcefieldCooldown(player.getUniqueId(), now, ff.cooldownMs())) {
                     continue;
                 }
-                forcefieldCooldown.put(player.getUniqueId(), now);
 
                 Vector push = player.getLocation().toVector().subtract(center.toVector());
                 if (push.lengthSquared() < 1.0E-4) {
@@ -244,7 +437,9 @@ public final class SignWallService {
                 push = push.normalize().multiply(ff.strength()).setY(ff.verticalStrength());
                 player.setVelocity(push);
 
-                playParticles(player.getLocation(), ff);
+                if (ff.particlesEnabled()) {
+                    platform.spawnForcefieldParticles(player.getLocation(), ff.particleType(), ff.particleCount());
+                }
                 playSound(player.getLocation(), ff);
             }
         }
@@ -268,35 +463,12 @@ public final class SignWallService {
         return playerLoc.distanceSquared(center) <= radius * radius;
     }
 
-    private void playParticles(Location location, ForcefieldConfig ff) {
-        if (!ff.particlesEnabled() || Strings.isBlank(ff.particleType())) {
-            return;
-        }
-        try {
-            Class<?> particleClass = Class.forName("org.bukkit.Particle");
-            Object particle = Enum.valueOf(particleClass.asSubclass(Enum.class), ff.particleType().toUpperCase());
-            Method spawn = location.getWorld().getClass().getMethod(
-                    "spawnParticle",
-                    particleClass,
-                    Location.class,
-                    int.class,
-                    double.class,
-                    double.class,
-                    double.class,
-                    double.class
-            );
-            spawn.invoke(location.getWorld(), particle, location, ff.particleCount(), 0.2, 0.2, 0.2, 0.01);
-        } catch (ReflectiveOperationException | IllegalArgumentException ignored) {
-            // Particle API unavailable on this band — skip.
-        }
-    }
-
     private void playSound(Location location, ForcefieldConfig ff) {
         if (!ff.soundEnabled() || Strings.isBlank(ff.soundType())) {
             return;
         }
         try {
-            Sound sound = Sound.valueOf(ff.soundType().toUpperCase());
+            Sound sound = Sound.valueOf(ff.soundType().toUpperCase(Locale.ROOT));
             location.getWorld().playSound(location, sound, ff.soundVolume(), ff.soundPitch());
         } catch (IllegalArgumentException ignored) {
             // Sound enum name not present on this band.

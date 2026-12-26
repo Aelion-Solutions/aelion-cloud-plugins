@@ -10,8 +10,8 @@ depend:
 commands:
   aesign:
     description: Manage Aelion Signs
-    usage: /aesign <create|remove|removeall|cleanup|reload> ...
-    aliases: [signs]
+    usage: /aesign <create|wizard|layout|layouts|remove|removeall|cleanup|reload|debug> ...
+    aliases: [signs, asign]
     permission: aelion.signs.admin
 permissions:
   aelion.signs.admin:
